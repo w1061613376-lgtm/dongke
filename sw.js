@@ -1,9 +1,10 @@
 const CACHE_PREFIX = 'dongke-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v2.1.0`;
 const scopeURL = self.registration.scope;
 const shellPaths = [
   './', './index.html', './styles.css', './food.css', './app.js', './workout.js',
   './nutrition.js', './backup.js', './food-ui.js',
+  './garden.js', './garden-ui.js', './garden.css',
   './manifest.webmanifest', './icon.svg', './icon-192.png',
   './icon-512.png', './apple-touch-icon.png',
 ];

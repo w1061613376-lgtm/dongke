@@ -16,7 +16,12 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
   let portionBase = null;
   let busy = false;
   let lastWorkoutId = null;
-  $('#food-date').value = localDateKey(Date.now());
+  let followToday = true;
+  function syncDate() {
+    if (followToday) $('#food-date').value = localDateKey(Date.now());
+  }
+  function showToday() { followToday = true; syncDate(); }
+  showToday();
   $('#food-library-info').textContent = `内置 ${FOODS.length} 种常见食物，离线可查。份量按可食重量估计，不提供固定套餐。`;
 
   function workoutText(record) {
@@ -24,6 +29,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
     return `${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })} · ${activityLabel(record.activity)}`;
   }
   function render() {
+    syncDate();
     const state = getState();
     const meals = state.meals.filter(meal => localDateKey(meal.eatenAt) === $('#food-date').value).sort((a, b) => Date.parse(b.eatenAt) - Date.parse(a.eatenAt));
     const totals = mealTotals(meals.flatMap(meal => meal.items));
@@ -51,7 +57,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
     $('#portion-panel').hidden = false;
     $('#food-grams').disabled = false;
     $('#portion-presets').innerHTML = (food.portions || []).map((portion, index) => `<button type="button" data-portion="${index}">${esc(portion.label)} · ${portion.grams} 克</button>`).join('');
-    $('#food-grams').value = snapshot?.grams || food.portions?.[0]?.grams || 100;
+    $('#food-grams').value = snapshot?.grams ?? food.portions?.[0]?.grams ?? 100;
     portionLabel = snapshot?.portionLabel || food.portions?.[0]?.label || '估计重量';
     portionBase = snapshot ? null : food.portions?.[0] || null;
     $('#food-count').value = 1;
@@ -59,6 +65,11 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
     $('#add-food-item').textContent = index === null ? '加入这一餐' : '更新这项食物';
     updatePortion();
     $('#portion-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function replaceFood(food) {
+    // Matching an existing item changes its reference food, not the entered weight.
+    const snapshot = editingItem === null ? null : { grams: $('#food-grams').value, portionLabel: '自填重量' };
+    selectFood(food, editingItem, snapshot);
   }
   function updatePortion() {
     const grams = Number($('#food-grams').value);
@@ -78,6 +89,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
   }
   function resetSelection() { selection = null; editingItem = null; $('#portion-panel').hidden = true; $('#food-grams').disabled = true; $('#food-count').disabled = true; }
   function open(workoutId = null, meal = null) {
+    if (workoutId) showToday(); else syncDate();
     const state = getState();
     editingMeal = meal;
     originalMeal = meal ? JSON.stringify(meal) : null;
@@ -106,10 +118,10 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
     return `<button class="text-button record-meal-button" data-workout-meal="${esc(record.id)}">${icon('food')}记录这一餐${meals.length ? ` · 已记 ${meals.length} 餐` : ''}</button>${meals.length ? `<p class="record-meal-summary">${esc(names)} · 已知约 ${number(totals.kcal)} 大卡${totals.unknownCount ? `，${totals.unknownCount} 项待估算` : ''}</p>` : ''}`;
   }
   $('#add-meal').addEventListener('click', () => open());
-  $('#home-add-meal').addEventListener('click', () => { $('#food-date').value = localDateKey(Date.now()); open(); });
+  $('#home-add-meal').addEventListener('click', () => { showToday(); open(); });
   $('#close-meal').addEventListener('click', () => $('#meal-dialog').close());
-  $('#food-date').addEventListener('change', render);
-  $('#food-back-today').addEventListener('click', () => { $('#food-date').value = localDateKey(Date.now()); render(); });
+  $('#food-date').addEventListener('change', () => { followToday = !$('#food-date').value || $('#food-date').value === localDateKey(Date.now()); render(); });
+  $('#food-back-today').addEventListener('click', () => { showToday(); render(); });
   $('#food-search').addEventListener('input', () => { category = 'all'; renderSearch(); });
   $('#food-search').addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
   $('#food-grams').addEventListener('input', () => { portionLabel = '自填重量'; portionBase = null; $('#food-count').value = 1; $('#food-count').disabled = true; updatePortion(); });
@@ -124,7 +136,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
   $('#unknown-food').addEventListener('click', () => {
     const name = $('#food-search').value.trim();
     if (!name) { $('#meal-error').textContent = '先在搜索框填写食物名称，再记为待估算。'; $('#food-search').focus(); return; }
-    selectFood({ id: null, name, portions: [], note: '暂无匹配参考值，先记录食物和重量，热量标为待估算。' }, editingItem);
+    replaceFood({ id: null, name, portions: [], note: '暂无匹配参考值，先记录食物和重量，热量标为待估算。' });
     $('#meal-error').textContent = '';
   });
   $('#add-food-item').addEventListener('click', () => {
@@ -145,7 +157,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
     const button = event.target.closest('button');
     if (!button) return;
     if (button.dataset.foodCategory) { category = button.dataset.foodCategory; renderSearch(); }
-    if (button.dataset.food) selectFood(getFood(button.dataset.food), editingItem);
+    if (button.dataset.food) replaceFood(getFood(button.dataset.food));
     if (button.dataset.portion !== undefined && selection) { const preset = selection.portions[Number(button.dataset.portion)]; $('#food-grams').value = preset.grams; portionLabel = preset.label; portionBase = preset; $('#food-count').value = 1; $('#food-count').disabled = false; updatePortion(); }
     if (button.dataset.draftRemove !== undefined) { draft.splice(Number(button.dataset.draftRemove), 1); resetSelection(); renderDraft(); }
     if (button.dataset.draftEdit !== undefined) {
@@ -157,7 +169,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
       const current = getFood(item.foodId);
       selectFood({ ...current, id: item.foodId, name: item.name, portions: current?.portions || [], savedItem: { ...item } }, index, item);
     }
-    if (button.dataset.workoutMeal) { $('#food-date').value = localDateKey(Date.now()); open(button.dataset.workoutMeal); }
+    if (button.dataset.workoutMeal) open(button.dataset.workoutMeal);
     if (button.dataset.mealEdit) { const meal = getState().meals.find(meal => meal.id === button.dataset.mealEdit); if (meal) open(null, meal); }
     if (button.dataset.mealDelete) {
       const id = button.dataset.mealDelete;
@@ -190,6 +202,7 @@ export function createFoodUI({ getState, commit, renderApp, toast, confirm, navi
       if (!ok) return;
       $('#meal-dialog').close();
       $('#food-date').value = localDateKey(meal.eatenAt);
+      followToday = $('#food-date').value === localDateKey(Date.now());
       navigate('food');
       const totals = mealTotals(meal);
       toast(`这一餐已保存，已知热量约 ${number(totals.kcal)} 大卡${totals.unknownCount ? `，${totals.unknownCount} 项待估算` : ''}。`);

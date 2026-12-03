@@ -1,6 +1,8 @@
 import { ACTIVITIES, makeRecord, durationMs, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats } from './workout.js';
-import { parseJournalBackup, mergeJournalBackup } from './backup.js';
+import { parseJournalBackup, previewJournalBackup, mergeJournalBackup } from './backup.js';
 import { createFoodUI } from './food-ui.js';
+import { getGardenProgress } from './garden.js';
+import { createGardenUI } from './garden-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const STORAGE_KEY = 'dongke.personal.v1';
@@ -46,7 +48,7 @@ function inputTime(value) {
   const date = new Date(value);
   return `${toLocalInputValue(date)}:${String(date.getSeconds()).padStart(2, '0')}`;
 }
-const freshState = () => ({ version: 2, records: [], meals: [], active: null, goalMinutes: 30 });
+const freshState = () => ({ version: 2, records: [], meals: [], active: null, goalMinutes: 60, gardenPlanVersion: 1, gardenStyle: {} });
 let state = freshState();
 let storageHealthy = true;
 let selectedActivity = 'run';
@@ -64,6 +66,9 @@ let commitQueue = Promise.resolve();
 let timerBusy = false;
 let recordSubmitting = false;
 let foodUI;
+let gardenUI;
+let pendingImport = null;
+let importBusy = false;
 
 function warnStorage(message) {
   $('#storage-warning').textContent = message;
@@ -83,7 +88,10 @@ function readState() {
     if (item.endAt && (!Number.isFinite(Date.parse(item.endAt)) || Date.parse(item.endAt) <= Date.parse(item.startAt))) throw new Error('结束时间数据不正确');
     active = { id: item.id, activity: item.activity, startAt: item.startAt, endAt: item.endAt || null };
   }
-  return { ...validated, active, goalMinutes: saved.goalMinutes };
+  // Adopt the agreed 60-minute plan once; later personal goal changes stay intact.
+  const gardenStyle = saved.gardenStyle && typeof saved.gardenStyle === 'object' && !Array.isArray(saved.gardenStyle)
+    ? Object.fromEntries(Object.entries(saved.gardenStyle).filter(([key, value]) => ['species', 'pot', 'scene'].includes(key) && typeof value === 'string')) : {};
+  return { ...validated, active, goalMinutes: saved.gardenPlanVersion === 1 ? saved.goalMinutes : 60, gardenPlanVersion: 1, gardenStyle };
 }
 function loadState() {
   try {
@@ -105,7 +113,7 @@ function withStorageLock(action) {
   commitQueue = pending.catch(() => {});
   return pending;
 }
-async function commit(change) {
+async function commit(change, onError) {
   try {
     return await withStorageLock(() => {
       if (!storageHealthy) throw new Error('本机存储暂不可用，请先查看页面顶部的提示。');
@@ -117,6 +125,7 @@ async function commit(change) {
       return true;
     });
   } catch (error) {
+    onError?.(error);
     if (error.name === 'QuotaExceededError' || error.name === 'SecurityError') warnStorage('本机存储空间不足或被浏览器禁用，本次修改尚未保存。请导出备份并检查浏览器存储设置。');
     toast(error.message || '未能保存，请稍后重试。');
     return false;
@@ -129,7 +138,7 @@ function toast(message) {
   toastTimeout = setTimeout(() => { $('#toast').hidden = true; }, 4000);
 }
 function navigate(page, changeHash = true) {
-  if (!['today', 'records', 'food', 'settings'].includes(page)) page = 'today';
+  if (!['today', 'records', 'food', 'garden', 'settings'].includes(page)) page = 'today';
   currentPage = page;
   document.querySelectorAll('.page-section').forEach((section) => { section.hidden = section.id !== `page-${page}`; });
   document.querySelectorAll('[data-page]').forEach((button) => {
@@ -170,8 +179,13 @@ function recordRows(records) {
   }).join('');
 }
 function sortedRecords() { return [...state.records].sort((a, b) => new Date(b.startAt) - new Date(a.startAt)); }
-function renderDashboard() {
+function renderDashboard(garden) {
   const stats = getStats(state.records);
+  // Targets and growth use elapsed time once, split over the actual local days.
+  stats.todayMs = garden.today.ms;
+  stats.totalMs = garden.totalMs;
+  stats.totalDays = garden.days.length;
+  stats.weekMs = garden.currentWeek.days.reduce((sum, day) => sum + day.ms, 0);
   $('#today-date').textContent = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
   $('#today-status').textContent = stats.todayCount ? `今天已完成 ${stats.todayCount} 次打卡` : '新的一天，动起来';
   $('#today-minutes').textContent = minuteValue(stats.todayMs);
@@ -185,7 +199,7 @@ function renderDashboard() {
   $('#total-count').innerHTML = `${stats.totalCount} <small>次</small>`;
   $('#total-days').innerHTML = `${stats.totalDays} <small>天</small>`;
   const days = getWeekDays();
-  const totals = days.map((day) => state.records.filter((record) => localDateKey(record.startAt) === day.key).reduce((sum, record) => sum + durationMs(record), 0));
+  const totals = garden.currentWeek.days.map(day => day.ms);
   const max = Math.max(...totals, state.goalMinutes * 60000);
   $('#week-chart').innerHTML = days.map((day, index) => `<div class="week-day ${day.key === localDateKey(Date.now()) ? 'is-today' : ''}" title="${day.key}：${formatDuration(totals[index])}"><div class="bar-space"><div class="week-bar" style="height:${Math.max(6, totals[index] / max * 100)}%"></div></div><span>${day.label}</span></div>`).join('');
   $('#week-range').textContent = `${days[0].date.getMonth() + 1}.${days[0].date.getDate()} – ${days[6].date.getMonth() + 1}.${days[6].date.getDate()}`;
@@ -216,11 +230,13 @@ function renderCalendar() {
   $('#all-records').innerHTML = records.length ? recordRows(records) : emptyState('这里还没有运动记录', selectedDay ? '休息也是计划的一部分，按自己的节奏来。' : '记录每一次开始，也记住每一次坚持。');
 }
 function render() {
+  const garden = getGardenProgress(state.records);
   renderActivities();
   renderTimer();
-  renderDashboard();
+  renderDashboard(garden);
   if (currentPage === 'records') renderCalendar();
   foodUI?.render();
+  gardenUI?.render(garden);
   if (document.activeElement !== $('#goal-input')) $('#goal-input').value = state.goalMinutes;
   $('#backup-info').textContent = `当前设备共有 ${state.records.length} 条运动记录、${state.meals.length} 餐饮食记录`;
 }
@@ -303,6 +319,27 @@ function downloadFile(content, filename) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const journalSnapshot = (journal) => JSON.stringify([journal.records, journal.meals]);
+function importRecordDetails(kind, item, journal) {
+  const timestamp = value => new Date(value).toLocaleString('zh-CN', { hour12: false });
+  if (kind === 'record') {
+    return `${activityLabel(item.activity)} · ${formatDuration(durationMs(item))}\n${timestamp(item.startAt)} → ${timestamp(item.endAt)}\n小记：${item.note || '无'}`;
+  }
+  const workout = journal.records.find(record => record.id === item.workoutId);
+  const link = workout ? `${activityLabel(workout.activity)} · ${timestamp(workout.startAt)}` : item.workoutId ? '关联运动不在此备份中' : '无';
+  const foods = item.items.map(food => `${food.name} · ${food.grams} 克 · ${food.kcal === null ? '待估算' : `约 ${Number(food.kcal.toFixed(1))} 大卡`}${food.portionLabel ? `（${food.portionLabel}）` : ''}`).join('\n');
+  return `${timestamp(item.eatenAt)}\n${foods}\n关联运动：${link}\n备注：${item.note || '无'}`;
+}
+function openImportPreview(imported) {
+  const preview = previewJournalBackup(state, imported);
+  pendingImport = { imported, preview, snapshot: journalSnapshot(state) };
+  $('#import-summary').textContent = `新增 ${preview.addedRecords} 条运动、${preview.addedMeals} 餐饮食；${preview.skippedRecords + preview.skippedMeals} 条内容相同，将跳过；${preview.conflicts.length} 条记录内容不同，需要确认。`;
+  const incomingJournal = { records: [...imported.records, ...state.records] };
+  $('#import-conflicts').innerHTML = preview.conflicts.map((conflict, index) => `<section class="import-conflict"><h3>${index + 1}. ${conflict.kind === 'record' ? '运动记录' : '饮食记录'}有不同版本</h3><div class="import-comparison"><div><strong>本机版本</strong><p>${escapeHtml(importRecordDetails(conflict.kind, conflict.local, state))}</p></div><div><strong>备份版本</strong><p>${escapeHtml(importRecordDetails(conflict.kind, conflict.incoming, incomingJournal))}</p></div></div><label for="import-choice-${index}">这条记录如何处理？</label><select id="import-choice-${index}"><option value="local">保留本机版本</option><option value="backup">采用备份版本</option></select></section>`).join('');
+  preview.conflicts.forEach((_, index) => { $(`#import-choice-${index}`).value = 'local'; });
+  $('#import-error').textContent = '';
+  $('#import-dialog').showModal();
 }
 async function recoverFromBackup(imported, originalRaw) {
   try {
@@ -427,8 +464,11 @@ $('#export-button').addEventListener('click', () => {
 });
 $('#import-button').addEventListener('click', () => $('#import-file').click());
 $('#import-file').addEventListener('change', async (event) => {
+  if (importBusy || pendingImport) { event.target.value = ''; return; }
   const file = event.target.files[0];
   if (!file) return;
+  importBusy = true;
+  $('#import-button').disabled = true;
   try {
     if (file.size > 10 * 1024 * 1024) throw new Error('备份文件过大，请选择小于 10 MB 的文件。');
     const imported = parseJournalBackup(await file.text());
@@ -436,14 +476,42 @@ $('#import-file').addEventListener('change', async (event) => {
     if (!storageHealthy) {
       const originalRaw = localStorage.getItem(STORAGE_KEY);
       if (originalRaw === null) throw new Error('本机存储暂不可用，请先允许浏览器存储。');
-      confirm('从备份恢复本机记录？', `当前本机数据无法读取。确认后会先保留并导出原始数据，再用所选备份恢复 ${imported.records.length} 条运动、${imported.meals.length} 餐饮食记录。每日目标将重置为 30 分钟，进行中的计时不会恢复。`, '备份原数据并恢复', () => recoverFromBackup(imported, originalRaw));
+      confirm('从备份恢复本机记录？', `当前本机数据无法读取。确认后会先保留并导出原始数据，再用所选备份恢复 ${imported.records.length} 条运动、${imported.meals.length} 餐饮食记录。每日目标将重置为 60 分钟，进行中的计时不会恢复。小树和徽章会根据恢复的运动重新计算。`, '备份原数据并恢复', () => recoverFromBackup(imported, originalRaw));
       return;
     }
-    let counts;
-    const ok = await commit((next) => { counts = mergeJournalBackup(next, imported); });
-    if (ok) { render(); toast(counts.addedRecords || counts.addedMeals ? `已导入 ${counts.addedRecords} 条运动、${counts.addedMeals} 餐饮食，重复记录已跳过。` : '记录已经存在，无需重复导入。'); }
+    openImportPreview(imported);
   } catch (error) { toast(error.message); }
-  finally { event.target.value = ''; }
+  finally { event.target.value = ''; importBusy = false; $('#import-button').disabled = false; }
+});
+$('#import-cancel').addEventListener('click', () => { if (!importBusy) $('#import-dialog').close(); });
+$('#import-dialog').addEventListener('cancel', event => { if (importBusy) event.preventDefault(); });
+$('#import-dialog').addEventListener('close', () => { pendingImport = null; });
+$('#import-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (importBusy || !pendingImport) return;
+  const context = pendingImport;
+  const resolutions = Object.fromEntries(context.preview.conflicts.map((conflict, index) => [`${conflict.kind}:${conflict.id}`, $(`#import-choice-${index}`).value]));
+  importBusy = true;
+  $('#import-accept').disabled = true;
+  $('#import-cancel').disabled = true;
+  $('#import-error').textContent = '';
+  try {
+    let counts;
+    const ok = await commit(next => {
+      if (journalSnapshot(next) !== context.snapshot) throw new Error('记录已在其他页面更新。请取消本次导入，重新选择备份以查看最新差异。');
+      counts = mergeJournalBackup(next, context.imported, resolutions);
+    }, error => { $('#import-error').textContent = error.message || '导入失败，请稍后重试。'; });
+    if (!ok) return;
+    $('#import-dialog').close();
+    render();
+    const updated = counts.updatedRecords + counts.updatedMeals;
+    const kept = context.preview.conflicts.length - updated;
+    toast(`导入完成：新增 ${counts.addedRecords} 条运动、${counts.addedMeals} 餐饮食，更新 ${updated} 条，保留本机版本 ${kept} 条。`);
+  } finally {
+    importBusy = false;
+    $('#import-accept').disabled = false;
+    $('#import-cancel').disabled = false;
+  }
 });
 window.addEventListener('storage', (event) => { if (event.key === STORAGE_KEY || event.key === null) { loadState(); render(); } });
 window.addEventListener('hashchange', () => navigate(location.hash.slice(1), false));
@@ -471,4 +539,5 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   $('#install-status').textContent = '当前是网页预览；通过 HTTPS 网址打开后可启用离线功能。';
 }
 foodUI = createFoodUI({ getState: () => state, commit, renderApp: render, toast, confirm, navigate, icon, escapeHtml, activityLabel });
+gardenUI = createGardenUI({ getState: () => state, commit, renderApp: render, toast, navigate, escapeHtml });
 navigate(location.hash.slice(1) || 'today', false);
