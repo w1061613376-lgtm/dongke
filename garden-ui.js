@@ -1,4 +1,4 @@
-import { getGardenProgress } from './garden.js';
+import { getGardenProgress } from './garden.js?v=2.1.1';
 
 /** Garden presentation: render the derived getGardenProgress model; persist only cosmetic choices. */
 export const GARDEN_STYLES = Object.freeze({

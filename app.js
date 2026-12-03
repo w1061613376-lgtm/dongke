@@ -1,8 +1,8 @@
-import { ACTIVITIES, makeRecord, durationMs, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats } from './workout.js';
-import { parseJournalBackup, previewJournalBackup, mergeJournalBackup } from './backup.js';
-import { createFoodUI } from './food-ui.js';
-import { getGardenProgress } from './garden.js';
-import { createGardenUI } from './garden-ui.js';
+import { ACTIVITIES, makeRecord, durationMs, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats } from './workout.js?v=2.1.1';
+import { parseJournalBackup, previewJournalBackup, mergeJournalBackup } from './backup.js?v=2.1.1';
+import { createFoodUI } from './food-ui.js?v=2.1.1';
+import { getGardenProgress } from './garden.js?v=2.1.1';
+import { createGardenUI } from './garden-ui.js?v=2.1.1';
 
 const $ = (selector) => document.querySelector(selector);
 const STORAGE_KEY = 'dongke.personal.v1';
@@ -148,7 +148,7 @@ function navigate(page, changeHash = true) {
   });
   if (changeHash) history.replaceState(null, '', `#${page}`);
   render();
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  window.scrollTo({ top: 0, behavior: 'auto' });
 }
 function renderActivities() {
   const selected = state.active?.activity || selectedActivity;
@@ -531,13 +531,7 @@ $('#install-button').addEventListener('click', async () => {
   installPrompt = null;
   $('#install-button').hidden = true;
 });
-if ('serviceWorker' in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
-    $('#install-status').textContent = '页面已就绪，支持离线打开。';
-  }).catch((error) => { $('#install-status').textContent = '离线缓存暂不可用，联网时仍可正常使用。'; console.warn('离线缓存不可用', error); });
-} else {
-  $('#install-status').textContent = '当前是网页预览；通过 HTTPS 网址打开后可启用离线功能。';
-}
 foodUI = createFoodUI({ getState: () => state, commit, renderApp: render, toast, confirm, navigate, icon, escapeHtml, activityLabel });
 gardenUI = createGardenUI({ getState: () => state, commit, renderApp: render, toast, navigate, escapeHtml });
 navigate(location.hash.slice(1) || 'today', false);
+window.dispatchEvent(new Event('dongke-ready'));

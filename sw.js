@@ -1,5 +1,6 @@
 const CACHE_PREFIX = 'dongke-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v2.1.0`;
+const APP_VERSION = '2.1.1';
+const CACHE_NAME = `${CACHE_PREFIX}v${APP_VERSION}`;
 const scopeURL = self.registration.scope;
 const shellPaths = [
   './', './index.html', './styles.css', './food.css', './app.js', './workout.js',
@@ -8,13 +9,18 @@ const shellPaths = [
   './manifest.webmanifest', './icon.svg', './icon-192.png',
   './icon-512.png', './apple-touch-icon.png',
 ];
-const shellURLs = shellPaths.map((item) => new URL(item, scopeURL).href);
+// A new page must never receive an older script from an offline fallback.
+const shellURLs = shellPaths.map((item) => {
+  const url = new URL(item, scopeURL);
+  if (/\.(?:js|css)$/.test(url.pathname)) url.searchParams.set('v', APP_VERSION);
+  return url.href;
+});
 const shellURLSet = new Set(shellURLs);
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(shellURLs);
+    await cache.addAll(shellURLs.map(url => new Request(url, { cache: 'reload' })));
     await self.skipWaiting();
   })());
 });
@@ -34,7 +40,6 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
-  url.search = '';
   url.hash = '';
   const isNavigation = request.mode === 'navigate' && url.href.startsWith(scopeURL);
   if (!shellURLSet.has(url.href) && !isNavigation) return;

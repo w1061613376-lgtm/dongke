@@ -10,9 +10,9 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <link rel="stylesheet" href="./styles.css" />
-    <link rel="stylesheet" href="./food.css" />
-    <link rel="stylesheet" href="./garden.css" />
+    <link rel="stylesheet" href="./styles.css?v=2.1.1" />
+    <link rel="stylesheet" href="./food.css?v=2.1.1" />
+    <link rel="stylesheet" href="./garden.css?v=2.1.1" />
     <title>动刻 · 私人运动打卡</title>
   </head>
   <body>
@@ -31,6 +31,7 @@
     </header>
     <main id="main-content" class="page-container">
       <div id="storage-warning" class="warning-banner" role="alert" hidden></div>
+      <div id="startup-warning" class="warning-banner" role="status" hidden><span id="startup-message"></span> <button id="startup-retry" type="button" class="secondary-button compact-button">重新加载</button></div>
       <section id="page-today" class="page-section">
         <div class="page-heading"><div><p class="eyebrow" id="today-date"></p><h1>把今天，练成好状态<span class="heading-dot">.</span></h1><p class="heading-description">不必每次都很厉害，每一次开始都值得记录。</p></div><span class="soft-label" id="today-status">新的一天，动起来</span></div>
         <div class="dashboard-grid">
@@ -67,7 +68,7 @@
       <section id="page-garden" class="page-section" hidden><div class="page-heading"><div><p class="eyebrow">A GARDEN OF YOUR OWN</p><h1>把坚持，种成一片绿<span class="heading-dot">.</span></h1><p class="heading-description">每天一小时，每周五天。留两天给惊喜，也留空间给自己。</p></div><button class="primary-button compact-button" data-page="today">去运动</button></div><div id="garden-content"></div></section>
       <section id="page-settings" class="page-section" hidden>
         <div class="page-heading"><div><p class="eyebrow">A LITTLE SPACE, JUST FOR YOU</p><h1>你的节奏，你来定<span class="heading-dot">.</span></h1><p class="heading-description">照顾好身体，也保管好每一份坚持。</p></div></div>
-        <div class="settings-grid"><section class="card settings-card"><span class="settings-symbol" data-icon="target"></span><h2>每日运动目标</h2><p>已为你开启每天 60 分钟、每周至少 5 天的花园计划。这里可以调整日常提醒；花园达标日仍按 60 分钟计算。每次运动都可以保存。</p><form id="goal-form"><label for="goal-input">每天想运动多久？</label><div class="goal-input-row"><input id="goal-input" type="number" min="1" max="1440" step="1" required inputmode="numeric" /><span>分钟</span><button class="primary-button compact-button" type="submit">保存目标</button></div></form></section><section class="card settings-card"><span class="settings-symbol" data-icon="download"></span><h2>把坚持好好收藏</h2><p>数据只保存在当前浏览器。换手机或清理浏览器前，请导出备份；导入前会显示预览，内容不同的记录由你选择保留哪个版本。</p><div class="settings-actions"><button class="primary-button compact-button" id="export-button"><span data-icon="download"></span>导出备份</button><button class="secondary-button compact-button" id="import-button"><span data-icon="upload"></span>导入备份</button><input type="file" id="import-file" accept=".json,application/json" hidden /></div><span id="backup-info" class="subtle-text"></span></section><section class="card settings-card install-card"><span class="settings-symbol" data-icon="phone"></span><h2>放到手机主屏幕</h2><p>随时点开，随时开始。添加后可以像一个小 App 一样使用。</p><button class="primary-button compact-button" id="install-button" hidden><span data-icon="plus"></span>添加到主屏幕</button><div class="install-instructions"><p><strong>iPhone</strong>用 Safari 打开网址，点“分享”→“添加到主屏幕”。</p><p><strong>安卓手机</strong>用 Chrome 或支持的浏览器打开，选择“安装应用”或“添加到主屏幕”。</p></div><p class="subtle-text" id="install-status"></p></section><section class="card settings-card about-card"><span class="brand-mark small-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="m6 22 7-13 5 14 8-13M6 16h21" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h2>动刻 · 记录每一次向前</h2><p>没有排名，没有比较。<br />这里只有你，和比昨天多动一点的自己。</p><span class="subtle-text">运动花园与饮食记录 · v2.1.0</span></section></div>
+        <div class="settings-grid"><section class="card settings-card"><span class="settings-symbol" data-icon="target"></span><h2>每日运动目标</h2><p>已为你开启每天 60 分钟、每周至少 5 天的花园计划。这里可以调整日常提醒；花园达标日仍按 60 分钟计算。每次运动都可以保存。</p><form id="goal-form"><label for="goal-input">每天想运动多久？</label><div class="goal-input-row"><input id="goal-input" type="number" min="1" max="1440" step="1" required inputmode="numeric" /><span>分钟</span><button class="primary-button compact-button" type="submit">保存目标</button></div></form></section><section class="card settings-card"><span class="settings-symbol" data-icon="download"></span><h2>把坚持好好收藏</h2><p>数据只保存在当前浏览器。换手机或清理浏览器前，请导出备份；导入前会显示预览，内容不同的记录由你选择保留哪个版本。</p><div class="settings-actions"><button class="primary-button compact-button" id="export-button"><span data-icon="download"></span>导出备份</button><button class="secondary-button compact-button" id="import-button"><span data-icon="upload"></span>导入备份</button><input type="file" id="import-file" accept=".json,application/json" hidden /></div><span id="backup-info" class="subtle-text"></span></section><section class="card settings-card install-card"><span class="settings-symbol" data-icon="phone"></span><h2>放到手机主屏幕</h2><p>随时点开，随时开始。添加后可以像一个小 App 一样使用。</p><button class="primary-button compact-button" id="install-button" hidden><span data-icon="plus"></span>添加到主屏幕</button><div class="install-instructions"><p><strong>iPhone</strong>用 Safari 打开网址，点“分享”→“添加到主屏幕”。</p><p><strong>安卓手机</strong>用 Chrome 或支持的浏览器打开，选择“安装应用”或“添加到主屏幕”。</p></div><p class="subtle-text" id="install-status"></p></section><section class="card settings-card about-card"><span class="brand-mark small-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="m6 22 7-13 5 14 8-13M6 16h21" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h2>动刻 · 记录每一次向前</h2><p>没有排名，没有比较。<br />这里只有你，和比昨天多动一点的自己。</p><span class="subtle-text">运动花园与饮食记录 · v2.1.1</span></section></div>
       </section>
       <footer class="site-footer"><span>动刻</span>让运动成为日常，让坚持留下回响。</footer>
     </main>
@@ -94,6 +95,32 @@
     </form></dialog>
     <div class="toast" id="toast" role="status" hidden><span data-icon="check"></span><span id="toast-message"></span></div>
     <noscript><p class="warning-banner">请在浏览器中开启 JavaScript，以使用运动计时和打卡功能。</p></noscript>
-    <script type="module" src="./app.js"></script>
+    <script id="app-module" type="module" src="./app.js?v=2.1.1"></script>
+    <script id="app-startup">
+      (function () {
+        var ready = false;
+        var banner = document.getElementById('startup-warning');
+        var message = document.getElementById('startup-message');
+        var status = document.getElementById('install-status');
+        function show(text) { if (!ready) { message.textContent = text; banner.hidden = false; } }
+        var timer = setTimeout(function () { show('功能仍在加载，暂时无法操作。请保持联网，或点击重新加载；已有记录会保留。'); }, 12000);
+        window.addEventListener('dongke-ready', function () { ready = true; clearTimeout(timer); banner.hidden = true; });
+        document.getElementById('app-module').addEventListener('error', function () { show('部分功能文件未能加载，导航暂不可用。请联网后重新加载；已有记录会保留。'); });
+        window.addEventListener('error', function () { show('应用未能正常启动。请重新加载；如果仍失败，请确认已上传全部发布文件。'); });
+        document.getElementById('startup-retry').addEventListener('click', function () {
+          var url = new URL(location.href);
+          url.searchParams.set('reload', String(Date.now()));
+          location.replace(url.href);
+        });
+        // Register independently, so a missing app module cannot block cache repair.
+        if ('serviceWorker' in navigator && window.isSecureContext) {
+          navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function () {
+            return navigator.serviceWorker.ready;
+          }).then(function () { status.textContent = '页面已就绪，支持离线打开。'; }).catch(function () {
+            status.textContent = '离线缓存暂不可用，联网时仍可正常使用。';
+          });
+        } else { status.textContent = '当前是网页预览；通过 HTTPS 网址打开后可启用离线功能。'; }
+      }());
+    </script>
   </body>
 </html>

@@ -1,5 +1,5 @@
-import { parseBackup } from './workout.js';
-import { parseMeals } from './nutrition.js';
+import { parseBackup } from './workout.js?v=2.1.1';
+import { parseMeals } from './nutrition.js?v=2.1.1';
 
 export function parseJournalBackup(text, now = Date.now()) {
   let raw;

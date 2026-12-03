@@ -1,4 +1,4 @@
-import { localDateKey, getWeekDays } from './workout.js';
+import { localDateKey, getWeekDays } from './workout.js?v=2.1.1';
 
 export const GARDEN_RULES = Object.freeze({ dailyMinutes: 60, weeklyDays: 5, minutesPerSun: 10, dailySun: 6, treeSun: 150 });
 export const TREE_STAGES = Object.freeze([
