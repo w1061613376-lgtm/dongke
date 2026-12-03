@@ -1,8 +1,9 @@
 const CACHE_PREFIX = 'dongke-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 const scopeURL = self.registration.scope;
 const shellPaths = [
-  './', './index.html', './styles.css', './app.js', './workout.js',
+  './', './index.html', './styles.css', './food.css', './app.js', './workout.js',
+  './nutrition.js', './backup.js', './food-ui.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png',
   './icon-512.png', './apple-touch-icon.png',
 ];
@@ -43,7 +44,7 @@ self.addEventListener('fetch', (event) => {
     try {
       const response = await fetch(request);
       if (response.ok && response.type === 'basic') {
-        // The shell contains no workout data. Personal records stay on the device.
+        // The shell contains no workout or meal data. Personal records stay on the device.
         try {
           await cache.put(cacheKey, response.clone());
         } catch (error) {

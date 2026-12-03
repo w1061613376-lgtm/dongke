@@ -1,8 +1,11 @@
-import { ACTIVITIES, makeRecord, durationMs, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats, parseBackup } from './workout.js';
+import { ACTIVITIES, makeRecord, durationMs, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats } from './workout.js';
+import { parseJournalBackup, mergeJournalBackup } from './backup.js';
+import { createFoodUI } from './food-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const STORAGE_KEY = 'dongke.personal.v1';
 const paths = {
+  food: '<path d="M4 3v6a3 3 0 0 0 6 0V3M7 3v19M4 6h6M20 3c-4 3-4 9 0 10V3Zm0 10v9"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   play: '<path d="m8 5 11 7-11 7z"/>',
@@ -43,7 +46,7 @@ function inputTime(value) {
   const date = new Date(value);
   return `${toLocalInputValue(date)}:${String(date.getSeconds()).padStart(2, '0')}`;
 }
-const freshState = () => ({ version: 1, records: [], active: null, goalMinutes: 30 });
+const freshState = () => ({ version: 2, records: [], meals: [], active: null, goalMinutes: 30 });
 let state = freshState();
 let storageHealthy = true;
 let selectedActivity = 'run';
@@ -60,6 +63,7 @@ let todayKey = localDateKey(Date.now());
 let commitQueue = Promise.resolve();
 let timerBusy = false;
 let recordSubmitting = false;
+let foodUI;
 
 function warnStorage(message) {
   $('#storage-warning').textContent = message;
@@ -69,7 +73,7 @@ function readState() {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) return freshState();
   const saved = JSON.parse(raw);
-  const validated = parseBackup(raw);
+  const validated = parseJournalBackup(raw);
   if (!Number.isInteger(saved.goalMinutes) || saved.goalMinutes < 1 || saved.goalMinutes > 1440) throw new Error('每日目标数据不正确');
   let active = null;
   if (saved.active) {
@@ -125,7 +129,7 @@ function toast(message) {
   toastTimeout = setTimeout(() => { $('#toast').hidden = true; }, 4000);
 }
 function navigate(page, changeHash = true) {
-  if (!['today', 'records', 'settings'].includes(page)) page = 'today';
+  if (!['today', 'records', 'food', 'settings'].includes(page)) page = 'today';
   currentPage = page;
   document.querySelectorAll('.page-section').forEach((section) => { section.hidden = section.id !== `page-${page}`; });
   document.querySelectorAll('[data-page]').forEach((button) => {
@@ -162,7 +166,7 @@ function emptyState(text, subtitle, action = false) {
 function recordRows(records) {
   return records.map((record) => {
     const sameDay = localDateKey(record.startAt) === localDateKey(record.endAt);
-    return `<article class="record-row"><span class="record-activity-icon">${icon(record.activity)}</span><div class="record-main"><strong>${activityLabel(record.activity)}</strong><span class="record-date">${dateLabel(record.startAt)}</span><span class="record-times">${clockTime(record.startAt)} → ${sameDay ? '' : `${dateLabel(record.endAt)} `}${clockTime(record.endAt)}</span>${record.note ? `<p class="record-note">${escapeHtml(record.note)}</p>` : ''}</div><div class="record-duration">${formatDuration(durationMs(record))}<span>已完成打卡</span></div><div class="record-actions"><button class="icon-button" data-edit="${escapeHtml(record.id)}" aria-label="编辑${activityLabel(record.activity)}记录">${icon('edit')}</button><button class="icon-button" data-delete="${escapeHtml(record.id)}" aria-label="删除${activityLabel(record.activity)}记录">${icon('trash')}</button></div></article>`;
+    return `<article class="record-row"><span class="record-activity-icon">${icon(record.activity)}</span><div class="record-main"><strong>${activityLabel(record.activity)}</strong><span class="record-date">${dateLabel(record.startAt)}</span><span class="record-times">${clockTime(record.startAt)} → ${sameDay ? '' : `${dateLabel(record.endAt)} `}${clockTime(record.endAt)}</span>${record.note ? `<p class="record-note">${escapeHtml(record.note)}</p>` : ''}${foodUI?.linkedSummary(record) || ''}</div><div class="record-duration">${formatDuration(durationMs(record))}<span>已完成打卡</span></div><div class="record-actions"><button class="icon-button" data-edit="${escapeHtml(record.id)}" aria-label="编辑${activityLabel(record.activity)}记录">${icon('edit')}</button><button class="icon-button" data-delete="${escapeHtml(record.id)}" aria-label="删除${activityLabel(record.activity)}记录">${icon('trash')}</button></div></article>`;
   }).join('');
 }
 function sortedRecords() { return [...state.records].sort((a, b) => new Date(b.startAt) - new Date(a.startAt)); }
@@ -216,8 +220,9 @@ function render() {
   renderTimer();
   renderDashboard();
   if (currentPage === 'records') renderCalendar();
+  foodUI?.render();
   if (document.activeElement !== $('#goal-input')) $('#goal-input').value = state.goalMinutes;
-  $('#backup-info').textContent = `当前设备共有 ${state.records.length} 条运动记录`;
+  $('#backup-info').textContent = `当前设备共有 ${state.records.length} 条运动记录、${state.meals.length} 餐饮食记录`;
 }
 async function startOrFinish() {
   if (timerBusy) return;
@@ -303,7 +308,7 @@ async function recoverFromBackup(imported, originalRaw) {
   try {
     await withStorageLock(() => {
       if (localStorage.getItem(STORAGE_KEY) !== originalRaw) throw new Error('本机数据已在其他页面更新，请重新导入备份。');
-      const restored = { ...freshState(), records: imported.records };
+      const restored = { ...freshState(), records: imported.records, meals: imported.meals };
       const backupKey = `${STORAGE_KEY}.recovery.${Date.now()}-${Math.random().toString(36).slice(2)}`;
       // Keep an exact local copy before replacing anything; failures leave the source intact.
       localStorage.setItem(backupKey, originalRaw);
@@ -314,7 +319,7 @@ async function recoverFromBackup(imported, originalRaw) {
       $('#storage-warning').hidden = true;
     });
     render();
-    toast(`已恢复 ${imported.records.length} 条记录，并保留恢复前的原始数据备份。`);
+    toast(`已恢复 ${imported.records.length} 条运动、${imported.meals.length} 餐饮食，并保留原始数据备份。`);
   } catch (error) {
     if (error.name === 'QuotaExceededError' || error.name === 'SecurityError') warnStorage('本机存储空间不足或被浏览器禁用，恢复未完成，原始数据仍保留。请导出备份并检查浏览器存储空间和权限。');
     toast(`恢复失败：${error.message}`);
@@ -335,7 +340,7 @@ document.addEventListener('click', (event) => {
   if (deletion) {
     const record = state.records.find((entry) => entry.id === deletion.dataset.delete);
     if (record) confirm('确认删除这条记录？', `${dateLabel(record.startAt)}的${activityLabel(record.activity)}，共 ${formatDuration(durationMs(record))}。删除后将同步更新统计。`, '确认删除', async () => {
-      if (await commit((next) => { next.records = next.records.filter((entry) => entry.id !== record.id); })) { render(); toast('这条记录已删除。'); }
+      if (await commit((next) => { next.records = next.records.filter((entry) => entry.id !== record.id); next.meals.forEach(meal => { if (meal.workoutId === record.id) meal.workoutId = null; }); })) { render(); toast('这条记录已删除。'); }
     });
   }
   const day = event.target.closest('[data-date]');
@@ -384,6 +389,7 @@ $('#record-form').addEventListener('submit', async (event) => {
     if (formContext === context) $('#record-dialog').close();
     render();
     toast(context.mode === 'edit' ? '记录已更新。' : `打卡成功！这次运动了 ${formatDuration(durationMs(record))}。`);
+    if (context.mode !== 'edit') foodUI.afterWorkout(record.id);
   } catch (error) { $('#form-error').textContent = error.message; }
   finally { recordSubmitting = false; $('#record-form button[type="submit"]').disabled = false; }
 });
@@ -414,8 +420,8 @@ $('#export-button').addEventListener('click', () => {
       toast('已导出原始数据，请妥善保存以便恢复。');
     } else {
       const latest = readState();
-      downloadFile(JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), records: latest.records }, null, 2), `动刻-运动记录-${todayKey}.json`);
-      toast(`已导出 ${latest.records.length} 条记录。`);
+      downloadFile(JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), records: latest.records, meals: latest.meals }, null, 2), `动刻-运动与饮食-${todayKey}.json`);
+      toast(`已导出 ${latest.records.length} 条运动、${latest.meals.length} 餐饮食记录。`);
     }
   } catch (error) { toast(`导出失败：${error.message}`); }
 });
@@ -425,24 +431,17 @@ $('#import-file').addEventListener('change', async (event) => {
   if (!file) return;
   try {
     if (file.size > 10 * 1024 * 1024) throw new Error('备份文件过大，请选择小于 10 MB 的文件。');
-    const imported = parseBackup(await file.text());
+    const imported = parseJournalBackup(await file.text());
     loadState();
     if (!storageHealthy) {
       const originalRaw = localStorage.getItem(STORAGE_KEY);
       if (originalRaw === null) throw new Error('本机存储暂不可用，请先允许浏览器存储。');
-      confirm('从备份恢复本机记录？', `当前本机数据无法读取。确认后会先保留并导出原始数据，再用所选备份恢复 ${imported.records.length} 条记录。每日目标将重置为 30 分钟，进行中的计时不会恢复。`, '备份原数据并恢复', () => recoverFromBackup(imported, originalRaw));
+      confirm('从备份恢复本机记录？', `当前本机数据无法读取。确认后会先保留并导出原始数据，再用所选备份恢复 ${imported.records.length} 条运动、${imported.meals.length} 餐饮食记录。每日目标将重置为 30 分钟，进行中的计时不会恢复。`, '备份原数据并恢复', () => recoverFromBackup(imported, originalRaw));
       return;
     }
-    let added = 0;
-    const ok = await commit((next) => {
-      const ids = new Set(next.records.map((record) => record.id));
-      const signatures = new Set(next.records.map((record) => `${record.activity}|${record.startAt}|${record.endAt}`));
-      for (const record of imported.records) {
-        const signature = `${record.activity}|${record.startAt}|${record.endAt}`;
-        if (!ids.has(record.id) && !signatures.has(signature)) { next.records.push(record); ids.add(record.id); signatures.add(signature); added += 1; }
-      }
-    });
-    if (ok) { render(); toast(added ? `成功导入 ${added} 条记录，重复记录已跳过。` : '记录已经存在，无需重复导入。'); }
+    let counts;
+    const ok = await commit((next) => { counts = mergeJournalBackup(next, imported); });
+    if (ok) { render(); toast(counts.addedRecords || counts.addedMeals ? `已导入 ${counts.addedRecords} 条运动、${counts.addedMeals} 餐饮食，重复记录已跳过。` : '记录已经存在，无需重复导入。'); }
   } catch (error) { toast(error.message); }
   finally { event.target.value = ''; }
 });
@@ -471,4 +470,5 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 } else {
   $('#install-status').textContent = '当前是网页预览；通过 HTTPS 网址打开后可启用离线功能。';
 }
+foodUI = createFoodUI({ getState: () => state, commit, renderApp: render, toast, confirm, navigate, icon, escapeHtml, activityLabel });
 navigate(location.hash.slice(1) || 'today', false);
