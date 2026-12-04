@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'dongke-shell-';
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.1.2';
 const CACHE_NAME = `${CACHE_PREFIX}v${APP_VERSION}`;
 const scopeURL = self.registration.scope;
 const shellPaths = [

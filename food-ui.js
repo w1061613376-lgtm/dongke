@@ -1,5 +1,5 @@
-import { FOODS, getFood, searchFoods, calculateCalories, makeMeal, mealTotals, parseMeals } from './nutrition.js?v=2.1.1';
-import { localDateKey, toLocalInputValue } from './workout.js?v=2.1.1';
+import { FOODS, getFood, searchFoods, calculateCalories, makeMeal, mealTotals, parseMeals } from './nutrition.js?v=2.1.2';
+import { localDateKey, toLocalInputValue } from './workout.js?v=2.1.2';
 
 export function createFoodUI({ getState, commit, renderApp, toast, confirm, navigate, icon, escapeHtml, activityLabel }) {
   const $ = selector => document.querySelector(selector);

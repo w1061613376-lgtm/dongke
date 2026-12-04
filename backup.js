@@ -1,5 +1,5 @@
-import { parseBackup } from './workout.js?v=2.1.1';
-import { parseMeals } from './nutrition.js?v=2.1.1';
+import { parseBackup } from './workout.js?v=2.1.2';
+import { parseMeals } from './nutrition.js?v=2.1.2';
 
 export function parseJournalBackup(text, now = Date.now()) {
   let raw;
@@ -11,7 +11,7 @@ export function parseJournalBackup(text, now = Date.now()) {
   return { version: 2, records, meals };
 }
 
-const recordContent = record => JSON.stringify([record.activity, record.startAt, record.endAt, record.note || '']);
+const recordContent = record => JSON.stringify([record.activity, record.startAt, record.endAt, record.note || '', record.pauses || []]);
 const mealContent = meal => JSON.stringify([
   meal.eatenAt, meal.workoutId || null, meal.note || '',
   meal.items.map(item => [item.foodId, item.name, item.grams, item.portionLabel || '', item.kcalPer100g]),

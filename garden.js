@@ -1,4 +1,4 @@
-import { localDateKey, getWeekDays } from './workout.js?v=2.1.1';
+import { localDateKey, getWeekDays, workoutIntervals } from './workout.js?v=2.1.2';
 
 export const GARDEN_RULES = Object.freeze({ dailyMinutes: 60, weeklyDays: 5, minutesPerSun: 10, dailySun: 6, treeSun: 150 });
 export const TREE_STAGES = Object.freeze([
@@ -28,10 +28,10 @@ function timestamp(value) {
 function dailyMovement(records, now) {
   const intervals = [];
   for (const record of Array.isArray(records) ? records : []) {
-    if (!record || record.endAt == null) continue;
-    const start = timestamp(record.startAt);
-    const end = Math.min(timestamp(record.endAt), now);
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start) intervals.push([start, end]);
+    for (const [start, finish] of workoutIntervals(record)) {
+      const end = Math.min(finish, now);
+      if (end > start) intervals.push([start, end]);
+    }
   }
   intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const merged = [];

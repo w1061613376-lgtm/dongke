@@ -1,8 +1,8 @@
-import { ACTIVITIES, makeRecord, durationMs, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats } from './workout.js?v=2.1.1';
-import { parseJournalBackup, previewJournalBackup, mergeJournalBackup } from './backup.js?v=2.1.1';
-import { createFoodUI } from './food-ui.js?v=2.1.1';
-import { getGardenProgress } from './garden.js?v=2.1.1';
-import { createGardenUI } from './garden-ui.js?v=2.1.1';
+import { ACTIVITIES, makeRecord, durationMs, normalizePauses, formatDuration, formatTimer, localDateKey, toLocalInputValue, getWeekDays, getStats } from './workout.js?v=2.1.2';
+import { parseJournalBackup, previewJournalBackup, mergeJournalBackup } from './backup.js?v=2.1.2';
+import { createFoodUI } from './food-ui.js?v=2.1.2';
+import { getGardenProgress } from './garden.js?v=2.1.2';
+import { createGardenUI } from './garden-ui.js?v=2.1.2';
 
 const $ = (selector) => document.querySelector(selector);
 const STORAGE_KEY = 'dongke.personal.v1';
@@ -11,6 +11,7 @@ const paths = {
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   play: '<path d="m8 5 11 7-11 7z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
   shield: '<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6zM9 12l2 2 4-4"/>',
@@ -87,6 +88,16 @@ function readState() {
       || typeof item.startAt !== 'string' || !Number.isFinite(Date.parse(item.startAt))) throw new Error('进行中的运动数据不正确');
     if (item.endAt && (!Number.isFinite(Date.parse(item.endAt)) || Date.parse(item.endAt) <= Date.parse(item.startAt))) throw new Error('结束时间数据不正确');
     active = { id: item.id, activity: item.activity, startAt: item.startAt, endAt: item.endAt || null };
+    // A running session has no end yet. Validate its closed breaks independently
+    // of the current clock so a clock correction cannot erase the saved session.
+    const pauses = normalizePauses(item.pauses, item.startAt, item.endAt || item.pausedAt || '9999-12-31T23:59:59.999Z');
+    if (pauses.length) active.pauses = pauses;
+    if (item.pausedAt != null) {
+      const paused = Date.parse(item.pausedAt);
+      if (item.endAt || typeof item.pausedAt !== 'string' || !localDateKey(item.pausedAt)
+        || paused < Date.parse(pauses.at(-1)?.endAt || item.startAt)) throw new Error('暂停时间数据不正确');
+      active.pausedAt = new Date(paused).toISOString();
+    }
   }
   // Adopt the agreed 60-minute plan once; later personal goal changes stay intact.
   const gardenStyle = saved.gardenStyle && typeof saved.gardenStyle === 'object' && !Array.isArray(saved.gardenStyle)
@@ -154,19 +165,30 @@ function renderActivities() {
   const selected = state.active?.activity || selectedActivity;
   $('#activity-options').innerHTML = ACTIVITIES.map((activity) => `<button class="activity-option ${selected === activity.id ? 'active' : ''}" data-activity="${activity.id}" aria-pressed="${selected === activity.id}" ${state.active ? 'disabled' : ''}>${icon(activity.id)}<span>${activity.label}</span></button>`).join('');
 }
+function activeDuration(active, now = Date.now()) {
+  return active ? durationMs({ ...active, endAt: active.endAt || active.pausedAt || now }) : 0;
+}
+const activeSnapshot = active => JSON.stringify(active);
 function renderTimer() {
   const active = state.active;
-  const elapsed = active ? Math.max(0, new Date(active.endAt || Date.now()) - new Date(active.startAt)) : 0;
+  const elapsed = activeDuration(active);
+  const paused = Boolean(active?.pausedAt);
   $('#timer-digits').textContent = formatTimer(elapsed);
   $('#timer-digits').setAttribute('aria-label', `运动时长 ${formatDuration(elapsed)}`);
   $('#start-time').textContent = active ? clockTime(active.startAt) : '--:--:--';
   $('#end-time').textContent = active?.endAt ? clockTime(active.endAt) : '--:--:--';
-  $('#timer-state').innerHTML = `<span class="status-dot"></span>${active ? active.endAt ? '运动已结束' : '运动进行中' : '准备开始'}`;
+  $('#timer-state').innerHTML = `<span class="status-dot"></span>${active ? active.endAt ? '运动已结束' : paused ? '已暂停 · 休息中' : '运动进行中' : '准备开始'}`;
   $('#timer-button-label').textContent = active ? active.endAt ? '确认时长并打卡' : '结束运动' : '开始运动';
   $('#timer-button > [data-icon]').innerHTML = icon(active ? active.endAt ? 'check' : 'stop' : 'play');
   $('#timer-ring').style.setProperty('--progress', `${Math.min(100, elapsed / (state.goalMinutes * 60000) * 100)}%`);
-  $('.timer-visual').classList.toggle('running', Boolean(active && !active.endAt));
-  $('#timer-help').innerHTML = `${icon('shield')}${active ? active.endAt ? '结束时间已保留，确认后记入统计' : '锁屏或刷新后返回，计时仍会继续' : '开始与结束之间的时长，就是你的运动记录'}`;
+  $('.timer-visual').classList.toggle('running', Boolean(active && !active.endAt && !paused));
+  $('.timer-visual').classList.toggle('paused', paused);
+  $('#pause-timer').hidden = !active || Boolean(active.endAt);
+  $('#pause-timer-label').textContent = paused ? '继续运动' : '暂停休息';
+  $('#pause-timer > [data-icon]').innerHTML = icon(paused ? 'play' : 'pause');
+  $('#pause-timer').disabled = timerBusy;
+  $('#timer-button').disabled = timerBusy;
+  $('#timer-help').innerHTML = `${icon('shield')}${active ? active.endAt ? '已扣除休息时间，确认后记入统计' : paused ? '休息不计时，刷新后也会保持暂停' : '需要休息可点暂停，锁屏时仍继续计时' : '运动中可以暂停休息，只记录实际运动时长'}`;
   $('#cancel-timer').hidden = !active;
 }
 function emptyState(text, subtitle, action = false) {
@@ -175,7 +197,8 @@ function emptyState(text, subtitle, action = false) {
 function recordRows(records) {
   return records.map((record) => {
     const sameDay = localDateKey(record.startAt) === localDateKey(record.endAt);
-    return `<article class="record-row"><span class="record-activity-icon">${icon(record.activity)}</span><div class="record-main"><strong>${activityLabel(record.activity)}</strong><span class="record-date">${dateLabel(record.startAt)}</span><span class="record-times">${clockTime(record.startAt)} → ${sameDay ? '' : `${dateLabel(record.endAt)} `}${clockTime(record.endAt)}</span>${record.note ? `<p class="record-note">${escapeHtml(record.note)}</p>` : ''}${foodUI?.linkedSummary(record) || ''}</div><div class="record-duration">${formatDuration(durationMs(record))}<span>已完成打卡</span></div><div class="record-actions"><button class="icon-button" data-edit="${escapeHtml(record.id)}" aria-label="编辑${activityLabel(record.activity)}记录">${icon('edit')}</button><button class="icon-button" data-delete="${escapeHtml(record.id)}" aria-label="删除${activityLabel(record.activity)}记录">${icon('trash')}</button></div></article>`;
+    const rest = new Date(record.endAt) - new Date(record.startAt) - durationMs(record);
+    return `<article class="record-row"><span class="record-activity-icon">${icon(record.activity)}</span><div class="record-main"><strong>${activityLabel(record.activity)}</strong><span class="record-date">${dateLabel(record.startAt)}</span><span class="record-times">${clockTime(record.startAt)} → ${sameDay ? '' : `${dateLabel(record.endAt)} `}${clockTime(record.endAt)}</span>${rest > 0 ? `<span class="record-times">已扣除休息 ${formatDuration(rest)}</span>` : ''}${record.note ? `<p class="record-note">${escapeHtml(record.note)}</p>` : ''}${foodUI?.linkedSummary(record) || ''}</div><div class="record-duration">${formatDuration(durationMs(record))}<span>已完成打卡</span></div><div class="record-actions"><button class="icon-button" data-edit="${escapeHtml(record.id)}" aria-label="编辑${activityLabel(record.activity)}记录">${icon('edit')}</button><button class="icon-button" data-delete="${escapeHtml(record.id)}" aria-label="删除${activityLabel(record.activity)}记录">${icon('trash')}</button></div></article>`;
   }).join('');
 }
 function sortedRecords() { return [...state.records].sort((a, b) => new Date(b.startAt) - new Date(a.startAt)); }
@@ -243,7 +266,7 @@ function render() {
 async function startOrFinish() {
   if (timerBusy) return;
   timerBusy = true;
-  $('#timer-button').disabled = true;
+  renderTimer();
   try {
     loadState();
     if (!storageHealthy) { toast('请先查看页面顶部的存储提示。'); return; }
@@ -259,10 +282,11 @@ async function startOrFinish() {
       return;
     }
     if (!active.endAt) {
-      if (Date.now() - new Date(active.startAt) < 1000) { toast('运动刚刚开始，再动一动吧。'); return; }
+      if (activeDuration(active) < 1000) { toast('实际运动不足 1 秒，请继续运动后再结束。'); return; }
       const ok = await commit((next) => {
-        if (next.active?.id !== active.id) throw new Error('运动状态已在其他页面更新，请重新查看。');
-        next.active.endAt ||= now;
+        if (activeSnapshot(next.active) !== activeSnapshot(active)) throw new Error('运动状态已在其他页面更新，请重新查看。');
+        closePause(next.active, now);
+        next.active.endAt = now;
       });
       if (!ok) return;
     }
@@ -270,10 +294,42 @@ async function startOrFinish() {
     openRecordDialog('finish', state.active);
   } finally {
     timerBusy = false;
-    $('#timer-button').disabled = false;
+    loadState();
+    renderTimer();
   }
 }
-const recordSnapshot = (record) => JSON.stringify([record.id, record.activity, record.startAt, record.endAt, record.note || '', record.createdAt]);
+function closePause(active, now) {
+  if (!active.pausedAt) return;
+  if (Date.parse(now) < Date.parse(active.pausedAt)) throw new Error('当前时间早于暂停时间，请检查设备时间后重试。');
+  if (Date.parse(now) > Date.parse(active.pausedAt)) {
+    active.pauses = [...(active.pauses || []), { startAt: active.pausedAt, endAt: now }];
+  }
+  delete active.pausedAt;
+}
+async function pauseOrResume() {
+  if (timerBusy || !state.active || state.active.endAt) return;
+  const snapshot = activeSnapshot(state.active);
+  const wasPaused = Boolean(state.active.pausedAt);
+  timerBusy = true;
+  renderTimer();
+  try {
+    const now = new Date().toISOString();
+    const ok = await commit(next => {
+      if (activeSnapshot(next.active) !== snapshot) throw new Error('运动状态已在其他页面更新，请重新查看。');
+      if (wasPaused) closePause(next.active, now);
+      else {
+        if (Date.parse(now) < Date.parse(next.active.pauses?.at(-1)?.endAt || next.active.startAt)) throw new Error('当前时间早于运动时间，请检查设备时间后重试。');
+        next.active.pausedAt = now;
+      }
+    });
+    if (ok) toast(wasPaused ? '继续运动，计时已恢复。' : '已暂停，好好休息，休息时间不会计入运动。');
+  } finally {
+    timerBusy = false;
+    loadState();
+    renderTimer();
+  }
+}
+const recordSnapshot = (record) => JSON.stringify([record.id, record.activity, record.startAt, record.endAt, record.note || '', record.createdAt, record.pauses || []]);
 function openRecordDialog(mode = 'manual', record = null) {
   const now = new Date();
   if (mode === 'manual') record = { activity: selectedActivity, startAt: new Date(now - 30 * 60000), endAt: now, note: '' };
@@ -285,7 +341,8 @@ function openRecordDialog(mode = 'manual', record = null) {
   // datetime-local normalizes zero seconds; compare its actual values when saving.
   formContext = {
     mode, id: record.id, originalStart: $('#record-start').value, originalEnd: $('#record-end').value,
-    startAt: record.startAt, endAt: record.endAt, originalRecord: mode === 'edit' ? recordSnapshot(record) : null,
+    startAt: record.startAt, endAt: record.endAt, pauses: record.pauses || [], originalRecord: mode === 'edit' ? recordSnapshot(record) : null,
+    originalActive: mode === 'finish' ? activeSnapshot(record) : null,
   };
   $('#record-note').value = record.note || '';
   $('#save-record-label').textContent = mode === 'edit' ? '保存修改' : '保存并打卡';
@@ -297,11 +354,22 @@ function formRecord() {
   // Preserve exact timer endpoints unless the user changes the displayed time.
   const startAt = $('#record-start').value === formContext.originalStart ? formContext.startAt : $('#record-start').value;
   const endAt = $('#record-end').value === formContext.originalEnd ? formContext.endAt : $('#record-end').value;
-  return makeRecord({ activity: $('#record-activity').value, startAt, endAt, note: $('#record-note').value });
+  // Keep the recorded breaks when editing, clipping only to the new endpoints.
+  const pauses = formContext.pauses.map(pause => ({
+    startAt: Math.max(Date.parse(pause.startAt), new Date(startAt).getTime()),
+    endAt: Math.min(Date.parse(pause.endAt), new Date(endAt).getTime()),
+  })).filter(pause => pause.endAt > pause.startAt);
+  return makeRecord({ activity: $('#record-activity').value, startAt, endAt, pauses, note: $('#record-note').value });
 }
 function updateDurationPreview() {
-  try { $('#duration-preview').textContent = formatDuration(durationMs(formRecord())); $('#form-error').textContent = ''; }
-  catch (error) { $('#duration-preview').textContent = '待确认'; $('#form-error').textContent = error.message; }
+  $('#record-pause-summary').hidden = !formContext.pauses.length;
+  try {
+    const record = formRecord();
+    $('#duration-preview').textContent = formatDuration(durationMs(record));
+    const rest = new Date(record.endAt) - new Date(record.startAt) - durationMs(record);
+    $('#record-pause-summary').textContent = `已扣除休息 ${formatDuration(rest)}。调整起止时间时，只扣除与新时段重叠的休息。`;
+    $('#form-error').textContent = '';
+  } catch (error) { $('#duration-preview').textContent = '待确认'; $('#record-pause-summary').hidden = true; $('#form-error').textContent = error.message; }
 }
 function confirm(title, description, label, action) {
   $('#confirm-title').textContent = title;
@@ -324,7 +392,8 @@ const journalSnapshot = (journal) => JSON.stringify([journal.records, journal.me
 function importRecordDetails(kind, item, journal) {
   const timestamp = value => new Date(value).toLocaleString('zh-CN', { hour12: false });
   if (kind === 'record') {
-    return `${activityLabel(item.activity)} · ${formatDuration(durationMs(item))}\n${timestamp(item.startAt)} → ${timestamp(item.endAt)}\n小记：${item.note || '无'}`;
+    const breaks = item.pauses?.length ? `\n休息：${item.pauses.map(pause => `${timestamp(pause.startAt)} → ${timestamp(pause.endAt)}`).join('；')}` : '';
+    return `${activityLabel(item.activity)} · ${formatDuration(durationMs(item))}\n${timestamp(item.startAt)} → ${timestamp(item.endAt)}${breaks}\n小记：${item.note || '无'}`;
   }
   const workout = journal.records.find(record => record.id === item.workoutId);
   const link = workout ? `${activityLabel(workout.activity)} · ${timestamp(workout.startAt)}` : item.workoutId ? '关联运动不在此备份中' : '无';
@@ -385,6 +454,7 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('[data-empty-start]')) { $('#timer-title').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#timer-button').focus({ preventScroll: true }); }
 });
 $('#timer-button').addEventListener('click', startOrFinish);
+$('#pause-timer').addEventListener('click', pauseOrResume);
 $('#cancel-timer').addEventListener('click', () => {
   const id = state.active?.id;
   confirm('取消本次运动？', '本次计时将被清除，不会生成打卡记录。已经保存的历史记录不受影响。', '取消本次运动', async () => {
@@ -414,11 +484,11 @@ $('#record-form').addEventListener('submit', async (event) => {
         next.records[index] = record;
       } else {
         if (context.mode === 'finish') {
-          if (next.active?.id !== context.id) throw new Error('本次运动已在其他页面处理，请关闭窗口查看最新记录。');
+          if (activeSnapshot(next.active) !== context.originalActive) throw new Error('本次运动已在其他页面处理，请关闭窗口查看最新记录。');
           record.id = context.id;
           next.active = null;
         }
-        if (next.records.some((item) => item.activity === record.activity && item.startAt === record.startAt && item.endAt === record.endAt)) throw new Error('相同起止时间的运动已保存，请勿重复打卡。');
+        if (next.records.some((item) => item.activity === record.activity && item.startAt === record.startAt && item.endAt === record.endAt && JSON.stringify(item.pauses || []) === JSON.stringify(record.pauses || []))) throw new Error('相同起止时间的运动已保存，请勿重复打卡。');
         next.records.push(record);
       }
     });

@@ -31,6 +31,26 @@ function recordId() {
   return `workout-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+/** Validate closed rest intervals without changing their order or the workout endpoints. */
+export function normalizePauses(pauses, startAt, endAt) {
+  if (pauses === undefined) return [];
+  if (!Array.isArray(pauses)) throw new Error('暂停记录格式不正确。');
+  const start = timestamp(startAt);
+  const end = timestamp(endAt);
+  if (![start, end].every(Number.isFinite) || end < start) throw new Error('暂停记录的运动起止时间不正确。');
+  let previousEnd = start;
+  return Array.from(pauses, (pause) => {
+    if (!pause || typeof pause !== 'object' || Array.isArray(pause)) throw new Error('暂停记录格式不正确。');
+    const pauseStart = timestamp(pause.startAt);
+    const pauseEnd = timestamp(pause.endAt);
+    if (![pauseStart, pauseEnd].every(Number.isFinite) || pauseEnd <= pauseStart) throw new Error('暂停结束时间必须晚于暂停开始时间。');
+    if (pauseStart < start || pauseEnd > end) throw new Error('暂停时间必须在本次运动的开始与结束时间之间。');
+    if (pauseStart < previousEnd) throw new Error('暂停记录必须按时间排列，且不能重叠。');
+    previousEnd = pauseEnd;
+    return { startAt: new Date(pauseStart).toISOString(), endAt: new Date(pauseEnd).toISOString() };
+  });
+}
+
 /** Validate and normalize a completed workout. Throws a user-facing Chinese error. */
 export function makeRecord(input, now = Date.now()) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('运动记录格式不正确。');
@@ -45,17 +65,36 @@ export function makeRecord(input, now = Date.now()) {
   if (input.note !== undefined && typeof input.note !== 'string') throw new Error('运动感受必须是文字。');
   const note = (input.note || '').trim();
   if (note.length > 200) throw new Error('运动感受最多填写 200 个字。');
+  const pauses = normalizePauses(input.pauses, start, end);
   return {
     id: recordId(), activity: input.activity,
     startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString(),
+    ...(pauses.length ? { pauses } : {}),
     note, createdAt: new Date(current).toISOString(),
   };
 }
 
-/** Recalculate duration from endpoints, never from an imported duration field. */
+/** Return actual movement ranges, excluding rest intervals; invalid records contribute nothing. */
+export function workoutIntervals(record) {
+  const start = timestamp(record && record.startAt);
+  const end = timestamp(record && record.endAt);
+  if (![start, end].every(Number.isFinite) || end <= start) return [];
+  let pauses;
+  try { pauses = normalizePauses(record.pauses, start, end); } catch { return []; }
+  const intervals = [];
+  let cursor = start;
+  for (const pause of pauses) {
+    const pauseStart = timestamp(pause.startAt);
+    if (pauseStart > cursor) intervals.push([cursor, pauseStart]);
+    cursor = timestamp(pause.endAt);
+  }
+  if (cursor < end) intervals.push([cursor, end]);
+  return intervals;
+}
+
+/** Recalculate active duration from timestamps, never from an imported duration field. */
 export function durationMs(record) {
-  const difference = timestamp(record && record.endAt) - timestamp(record && record.startAt);
-  return Number.isFinite(difference) && difference > 0 ? difference : 0;
+  return workoutIntervals(record).reduce((sum, [start, end]) => sum + end - start, 0);
 }
 
 function wholeSeconds(ms) {
